@@ -1,0 +1,25 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcuserdatad/
+xcuserdata/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store
+
+# Swift Package Manager
+.swiftpm/
+.build/
+Packages/
+
+# Dataset build intermediates (regenerate with Scripts/fetch_sources.sh)
+Scripts/raw/
+Scripts/bundle/
+Scripts/quran-diyanet.json
+Scripts/surah-tr.json
