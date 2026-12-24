@@ -8,32 +8,46 @@ struct ContentEntry: TimelineEntry {
     let item: ContentItem
 }
 
-/// A placeholder used before data is available / in previews.
-private let placeholderItem = ContentItem(
+/// Placeholders used before data is available / in previews — one per kind.
+private let quranPlaceholder = ContentItem(
     kind: .quran,
     reference: "Fâtiha Suresi, 1. Ayet",
     text: "Rahman ve Rahim olan Allah'ın adıyla"
 )
+private let hadithPlaceholder = ContentItem(
+    kind: .hadith,
+    reference: "Sahih-i Buhari, Hadis No: 1",
+    text: "Ameller ancak niyetlere göredir ve her kişi için ancak niyet ettiği şey vardır."
+)
 
+private func placeholderItem(for kind: ContentItem.Kind) -> ContentItem {
+    kind == .quran ? quranPlaceholder : hadithPlaceholder
+}
+
+/// Shared timeline provider. Each widget supplies a fixed `kind`, so the Ayet
+/// widget only ever shows Quran verses and the Hadis widget only hadiths — each
+/// rotating independently through its own pool every 4 hours.
 struct Provider: TimelineProvider {
+    let kind: ContentItem.Kind
+
     func placeholder(in context: Context) -> ContentEntry {
-        ContentEntry(date: Date(), item: placeholderItem)
+        ContentEntry(date: Date(), item: placeholderItem(for: kind))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (ContentEntry) -> Void) {
-        let item = (try? ContentStore.shared?.item()) ?? placeholderItem
+        let item = (try? ContentStore.shared?.item(kind: kind)) ?? placeholderItem(for: kind)
         completion(ContentEntry(date: Date(), item: item))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<ContentEntry>) -> Void) {
         guard let store = ContentStore.shared else {
-            completion(Timeline(entries: [ContentEntry(date: Date(), item: placeholderItem)],
+            completion(Timeline(entries: [ContentEntry(date: Date(), item: placeholderItem(for: kind))],
                                 policy: .after(Date().addingTimeInterval(ContentStore.rotationInterval))))
             return
         }
         // Build entries for the next several 4-hour windows so the system can
         // rotate content on schedule without waking the extension each time.
-        let upcoming = store.upcomingEntries(windows: 8)
+        let upcoming = store.upcomingEntries(windows: 8, kind: kind)
         let entries = upcoming.map { ContentEntry(date: $0.date, item: $0.item) }
         completion(Timeline(entries: entries, policy: .atEnd))
     }
@@ -119,33 +133,55 @@ struct QuranWidgetEntryView: View {
 
 // MARK: - Widget
 
-struct QuranWidget: Widget {
-    let kind = "QuranWidget"
+private let supportedFamilies: [WidgetFamily] = [
+    .systemSmall, .systemMedium, .systemLarge,
+    .accessoryRectangular, .accessoryInline
+]
+
+/// Shows only Kur'an-ı Kerim verses, rotating every 4 hours.
+struct QuranVerseWidget: Widget {
+    let kind = "QuranVerseWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: Provider()) { entry in
+        StaticConfiguration(kind: kind, provider: Provider(kind: .quran)) { entry in
             QuranWidgetEntryView(entry: entry)
                 .containerBackground(for: .widget) {
                     Color.black
                 }
                 .foregroundStyle(.white)
         }
-        .configurationDisplayName("Ayet & Hadis")
-        .description("Her 4 saatte bir Kur'an-ı Kerim'den bir ayet veya bir hadis-i şerif gösterir.")
-        .supportedFamilies([
-            .systemSmall, .systemMedium, .systemLarge,
-            .accessoryRectangular, .accessoryInline
-        ])
+        .configurationDisplayName("Ayet")
+        .description("Her 4 saatte bir Kur'an-ı Kerim'den bir ayet gösterir.")
+        .supportedFamilies(supportedFamilies)
+    }
+}
+
+/// Shows only hadis-i şerif, rotating every 4 hours.
+struct HadithWidget: Widget {
+    let kind = "HadithWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: Provider(kind: .hadith)) { entry in
+            QuranWidgetEntryView(entry: entry)
+                .containerBackground(for: .widget) {
+                    Color.black
+                }
+                .foregroundStyle(.white)
+        }
+        .configurationDisplayName("Hadis")
+        .description("Her 4 saatte bir bir hadis-i şerif gösterir.")
+        .supportedFamilies(supportedFamilies)
     }
 }
 
 #Preview(as: .systemMedium) {
-    QuranWidget()
+    QuranVerseWidget()
 } timeline: {
-    ContentEntry(date: Date(), item: placeholderItem)
-    ContentEntry(date: Date(), item: ContentItem(
-        kind: .hadith,
-        reference: "Sahih-i Buhari, Hadis No: 1",
-        text: "Ameller ancak niyetlere göredir ve her kişi için ancak niyet ettiği şey vardır."
-    ))
+    ContentEntry(date: Date(), item: quranPlaceholder)
+}
+
+#Preview(as: .systemMedium) {
+    HadithWidget()
+} timeline: {
+    ContentEntry(date: Date(), item: hadithPlaceholder)
 }

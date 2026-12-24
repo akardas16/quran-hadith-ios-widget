@@ -1,16 +1,43 @@
 import SwiftUI
 
+/// Root reader: two tabs — a random Kur'an verse and a random hadith.
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
 
-    /// Item currently displayed. Defaults to the deterministic item for the
-    /// current 4-hour window (the same one the widget shows).
-    @State private var item: ContentItem? = try? ContentStore.shared?.item()
+    var body: some View {
+        TabView {
+            ReaderView(kind: .quran)
+                .tabItem { Label("Ayet", systemImage: "book.closed.fill") }
 
-    /// When the current 4-hour window ends (and the widget content changes).
-    private var nextChange: Date {
-        guard let store = ContentStore.shared else { return Date() }
-        return store.bucketStart(for: Date()).addingTimeInterval(ContentStore.rotationInterval)
+            ReaderView(kind: .hadith)
+                .tabItem { Label("Hadis", systemImage: "quote.bubble.fill") }
+        }
+        .tint(.white)
+        // Ask for notification permission and schedule the first batch.
+        .task {
+            NotificationScheduler.requestAuthorizationAndSchedule()
+        }
+        // Top up the scheduled notification queue when returning to the foreground.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                NotificationScheduler.scheduleUpcoming()
+            }
+        }
+    }
+}
+
+/// A single tab showing one item of a fixed kind, with a shuffle button that
+/// loads a new random item from that pool.
+struct ReaderView: View {
+    let kind: ContentItem.Kind
+
+    /// Item currently displayed. Defaults to the deterministic item for the
+    /// current 4-hour window (the same one the matching widget shows).
+    @State private var item: ContentItem?
+
+    init(kind: ContentItem.Kind) {
+        self.kind = kind
+        _item = State(initialValue: try? ContentStore.shared?.item(kind: kind))
     }
 
     var body: some View {
@@ -23,29 +50,13 @@ struct ContentView: View {
                 missingDataView
             }
         }
-        // Ask for notification permission and schedule the first batch.
-        .task {
-            NotificationScheduler.requestAuthorizationAndSchedule()
-        }
-        // Refresh to the current window's item when returning to the foreground,
-        // and top up the scheduled notification queue.
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                item = try? ContentStore.shared?.item()
-                NotificationScheduler.scheduleUpcoming()
-            }
-        }
-        // Opening via the widget just shows the current item.
-        .onOpenURL { _ in
-            item = try? ContentStore.shared?.item()
-        }
     }
 
     // MARK: - Main content
 
     private func content(for item: ContentItem) -> some View {
         VStack(spacing: 0) {
-            header(for: item.kind)
+            header
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -72,7 +83,7 @@ struct ContentView: View {
         }
     }
 
-    private func header(for kind: ContentItem.Kind) -> some View {
+    private var header: some View {
         VStack(spacing: 6) {
             Image(systemName: kind == .quran ? "book.closed.fill" : "quote.bubble.fill")
                 .font(.title2)
@@ -80,7 +91,7 @@ struct ContentView: View {
             Text(kind.title)
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text("Her 4 saatte bir yenilenir")
+            Text("Rastgele \(kind == .quran ? "ayet" : "hadis")")
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(0.8))
         }
@@ -89,25 +100,19 @@ struct ContentView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 12) {
-            Text("Sonraki: \(nextChange.formatted(date: .omitted, time: .shortened))")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.85))
-
-            Button {
-                withAnimation(.easeInOut) {
-                    item = try? ContentStore.shared?.randomItem()
-                }
-            } label: {
-                Label("Rastgele göster", systemImage: "shuffle")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(.white.opacity(0.2), in: Capsule())
-                    .foregroundStyle(.white)
+        Button {
+            withAnimation(.easeInOut) {
+                item = (try? ContentStore.shared?.randomItem(kind: kind)) ?? item
             }
-            .padding(.horizontal, 20)
+        } label: {
+            Label("Rastgele göster", systemImage: "shuffle")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(.white.opacity(0.2), in: Capsule())
+                .foregroundStyle(.white)
         }
+        .padding(.horizontal, 20)
         .padding(.bottom, 16)
     }
 

@@ -118,9 +118,36 @@ struct ContentStore {
         }
     }
 
+    /// Deterministic item index restricted to a single pool (Quran-only or
+    /// hadith-only) for a given 4-hour window. Used by the separate "Ayet" and
+    /// "Hadis" widgets, each of which rotates through only its own content.
+    ///
+    /// A per-kind salt keeps the two pools from jumping in lockstep, so the two
+    /// widgets don't visibly change in sync. Falls back to the whole dataset if
+    /// the requested pool is empty.
+    func index(forBucket bucket: Int, kind: ContentItem.Kind) -> Int {
+        let salt: UInt64 = (kind == .hadith) ? 0xD1B54A32D192ED03 : 0
+        let hash = Self.splitmix64(UInt64(bitPattern: Int64(bucket)) ^ salt)
+        let hadithCount = count - quranCount
+
+        switch kind {
+        case .quran:
+            guard quranCount > 0 else { return Int(hash % UInt64(count)) }
+            return Int(hash % UInt64(quranCount))
+        case .hadith:
+            guard hadithCount > 0 else { return Int(hash % UInt64(count)) }
+            return quranCount + Int(hash % UInt64(hadithCount))
+        }
+    }
+
     /// The content item for the 4-hour window containing `date` (default: now).
     func item(for date: Date = Date()) throws -> ContentItem {
         try item(at: index(forBucket: bucket(for: date)))
+    }
+
+    /// The content item of a specific kind for the 4-hour window containing `date`.
+    func item(for date: Date = Date(), kind: ContentItem.Kind) throws -> ContentItem {
+        try item(at: index(forBucket: bucket(for: date), kind: kind))
     }
 
     /// Item for a window plus its start date — convenient for building widget timelines.
@@ -143,9 +170,38 @@ struct ContentStore {
         return result
     }
 
+    /// Entries of a specific kind covering `windows` consecutive 4-hour buckets
+    /// starting at `date` — used to build the separate Ayet / Hadis widget timelines.
+    func upcomingEntries(from date: Date = Date(), windows: Int = 8, kind: ContentItem.Kind) -> [(date: Date, item: ContentItem)] {
+        let startBucket = bucket(for: date)
+        var result: [(Date, ContentItem)] = []
+        for offset in 0..<max(1, windows) {
+            let b = startBucket + offset
+            let start = Date(timeIntervalSince1970: Double(b) * Self.rotationInterval)
+            if let item = try? item(at: index(forBucket: b, kind: kind)) {
+                result.append((start, item))
+            }
+        }
+        return result
+    }
+
     /// A uniformly random item (used for a manual "refresh" button in the app).
     func randomItem() throws -> ContentItem {
         try item(at: Int.random(in: 0..<count))
+    }
+
+    /// A uniformly random item restricted to a single pool (Quran-only or
+    /// hadith-only) — backs the shuffle button in each of the app's two tabs.
+    func randomItem(kind: ContentItem.Kind) throws -> ContentItem {
+        let hadithCount = count - quranCount
+        switch kind {
+        case .quran:
+            guard quranCount > 0 else { throw StoreError.outOfRange }
+            return try item(at: Int.random(in: 0..<quranCount))
+        case .hadith:
+            guard hadithCount > 0 else { throw StoreError.outOfRange }
+            return try item(at: quranCount + Int.random(in: 0..<hadithCount))
+        }
     }
 
     // SplitMix64 — a tiny, high-quality, deterministic integer hash. Stable across
